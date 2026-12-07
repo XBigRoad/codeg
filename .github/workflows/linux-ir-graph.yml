@@ -1,0 +1,48 @@
+name: Root crate IR call graph (temporary)
+
+on:
+  push:
+    branches: [t641-cgu-probe]
+    paths: [.github/workflows/linux-ir-graph.yml, .github/probe/analyze_ir.py]
+
+jobs:
+  graph:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    env:
+      DA: --config profile.release.package.tauri.debug-assertions=true --config profile.release.package.tauri-utils.debug-assertions=true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Install Tauri's Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Placeholder frontend
+        run: |
+          mkdir -p out
+          printf '<!doctype html><html><body></body></html>\n' > out/index.html
+      - name: Build dependencies
+        working-directory: src-tauri
+        run: cargo build --release -p codeg --lib --features tauri/custom-protocol $DA
+      - name: Emit the root crate's unoptimized IR
+        working-directory: src-tauri
+        run: |
+          cargo rustc --release -p codeg --lib --features tauri/custom-protocol $DA -- --emit=llvm-ir -Cno-prepopulate-passes -Cpasses=name-anon-globals -Ccodegen-units=1
+          ls -la target/release/deps/*.ll
+      - name: Analyze
+        working-directory: src-tauri
+        run: |
+          python3 ../.github/probe/analyze_ir.py "$(ls -t target/release/deps/codeg_lib-*.ll | head -1)" "$GITHUB_WORKSPACE/entries.tsv"
+          head -80 "$GITHUB_WORKSPACE/entries.tsv" | cut -c1-400
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ir-graph
+          path: ${{ github.workspace }}/entries.tsv
+          if-no-files-found: ignore
