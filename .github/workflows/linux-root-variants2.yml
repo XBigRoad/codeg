@@ -1,7 +1,7 @@
 name: Root crate release variants (temporary)
 
 # Throwaway branch only. Linux, root crate rebuild in release: one codegen
-# unit, crate-local ThinLTO off, and rustc's own per-pass time and RSS.
+# With tauri debug assertions: ThinLTO off, 4 and 8 codegen units.
 
 on:
   push:
@@ -15,23 +15,22 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: root cgu 1
-            all: ""
-            root: --config profile.release.package.codeg.codegen-units=1
-            bootstrap: ""
-          - name: lto off
-            all: --config 'profile.release.lto="off"' 
+          - name: da lto-off
+            all: --config profile.release.package.tauri.debug-assertions=true --config profile.release.package.tauri-utils.debug-assertions=true --config 'profile.release.lto="off"'
             root: ""
-            bootstrap: ""
-          - name: time-passes
-            all: ""
-            root: ""
-            bootstrap: "1"
+          - name: da cgu4
+            all: --config profile.release.package.tauri.debug-assertions=true --config profile.release.package.tauri-utils.debug-assertions=true
+            root: --config profile.release.package.codeg.codegen-units=4
+          - name: da cgu8
+            all: --config profile.release.package.tauri.debug-assertions=true --config profile.release.package.tauri-utils.debug-assertions=true
+            root: --config profile.release.package.codeg.codegen-units=8
+          - name: da lto-off cgu4
+            all: --config profile.release.package.tauri.debug-assertions=true --config profile.release.package.tauri-utils.debug-assertions=true --config 'profile.release.lto="off"'
+            root: --config profile.release.package.codeg.codegen-units=4
     runs-on: ubuntu-22.04
     timeout-minutes: 150
     env:
       BUILD: cargo build --release -p codeg --lib --features tauri/custom-protocol
-      RUSTC_BOOTSTRAP: ${{ matrix.bootstrap }}
     steps:
       - uses: actions/checkout@v4
 
@@ -58,22 +57,14 @@ jobs:
         working-directory: src-tauri
         shell: bash
         run: |
-          [ -n "$RUSTC_BOOTSTRAP" ] || unset RUSTC_BOOTSTRAP
           $BUILD ${{ matrix.all }}
 
       - name: Root rebuild
         working-directory: src-tauri
         shell: bash
         run: |
-          [ -n "$RUSTC_BOOTSTRAP" ] || unset RUSTC_BOOTSTRAP
           touch src/lib.rs
-          if [ -n "$RUSTC_BOOTSTRAP" ]; then
-            /usr/bin/time -f "${{ matrix.name }}: wall %es user %Us sys %Ss maxrss %MKB" -a -o "$GITHUB_WORKSPACE/results.txt" \
-              cargo rustc --release -p codeg --lib --features tauri/custom-protocol -- -Ztime-passes 2> "$GITHUB_WORKSPACE/time-passes.txt" || { tail -50 "$GITHUB_WORKSPACE/time-passes.txt"; exit 1; }
-            grep -E '^time:' "$GITHUB_WORKSPACE/time-passes.txt" | sort -t: -k2 -rn | awk '$2+0 > 5' | head -60
-          else
-            /usr/bin/time -f "${{ matrix.name }}: wall %es user %Us sys %Ss maxrss %MKB" -a -o "$GITHUB_WORKSPACE/results.txt" $BUILD ${{ matrix.all }} ${{ matrix.root }}
-          fi
+          /usr/bin/time -f "${{ matrix.name }}: wall %es user %Us sys %Ss maxrss %MKB" -a -o "$GITHUB_WORKSPACE/results.txt" $BUILD ${{ matrix.all }} ${{ matrix.root }}
           cat "$GITHUB_WORKSPACE/results.txt"
 
       - name: Upload
@@ -83,5 +74,4 @@ jobs:
           name: linux-variant-${{ strategy.job-index }}
           path: |
             ${{ github.workspace }}/results.txt
-            ${{ github.workspace }}/time-passes.txt
           if-no-files-found: ignore
