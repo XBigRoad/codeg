@@ -1,0 +1,87 @@
+name: Root crate release variants (temporary)
+
+# Throwaway branch only. Linux, root crate rebuild in release: one codegen
+# unit, crate-local ThinLTO off, and rustc's own per-pass time and RSS.
+
+on:
+  push:
+    branches: [t641-cgu-probe]
+    paths: [.github/workflows/linux-root-variants2.yml]
+
+jobs:
+  variant:
+    name: Linux — ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: root cgu 1
+            all: ""
+            root: --config profile.release.package.codeg.codegen-units=1
+            bootstrap: ""
+          - name: lto off
+            all: --config 'profile.release.lto="off"' 
+            root: ""
+            bootstrap: ""
+          - name: time-passes
+            all: ""
+            root: ""
+            bootstrap: "1"
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    env:
+      BUILD: cargo build --release -p codeg --lib --features tauri/custom-protocol
+      RUSTC_BOOTSTRAP: ${{ matrix.bootstrap }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install Tauri's Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Placeholder frontend
+        shell: bash
+        run: |
+          mkdir -p out
+          printf '<!doctype html><html><body></body></html>\n' > out/index.html
+
+      - name: Build everything once
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          [ -n "$RUSTC_BOOTSTRAP" ] || unset RUSTC_BOOTSTRAP
+          $BUILD ${{ matrix.all }}
+
+      - name: Root rebuild
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          [ -n "$RUSTC_BOOTSTRAP" ] || unset RUSTC_BOOTSTRAP
+          touch src/lib.rs
+          if [ -n "$RUSTC_BOOTSTRAP" ]; then
+            /usr/bin/time -f "${{ matrix.name }}: wall %es user %Us sys %Ss maxrss %MKB" -a -o "$GITHUB_WORKSPACE/results.txt" \
+              cargo rustc --release -p codeg --lib --features tauri/custom-protocol -- -Ztime-passes 2> "$GITHUB_WORKSPACE/time-passes.txt" || { tail -50 "$GITHUB_WORKSPACE/time-passes.txt"; exit 1; }
+            grep -E '^time:' "$GITHUB_WORKSPACE/time-passes.txt" | sort -t: -k2 -rn | awk '$2+0 > 5' | head -60
+          else
+            /usr/bin/time -f "${{ matrix.name }}: wall %es user %Us sys %Ss maxrss %MKB" -a -o "$GITHUB_WORKSPACE/results.txt" $BUILD ${{ matrix.all }} ${{ matrix.root }}
+          fi
+          cat "$GITHUB_WORKSPACE/results.txt"
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-variant-${{ strategy.job-index }}
+          path: |
+            ${{ github.workspace }}/results.txt
+            ${{ github.workspace }}/time-passes.txt
+          if-no-files-found: ignore
