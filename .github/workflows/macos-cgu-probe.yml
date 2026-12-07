@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 180
     env:
       BUILD: cargo build --release -p codeg --lib --features tauri/custom-protocol
-      TAURI_DA: --config profile.release.package.tauri.debug-assertions=true
+      TAURI_DA: --config profile.release.package.tauri.debug-assertions=true --config profile.release.package.tauri-utils.debug-assertions=true
     steps:
       - uses: actions/checkout@v4
 
@@ -43,27 +43,7 @@ jobs:
           mkdir -p out
           printf '<!doctype html><html><body></body></html>\n' > out/index.html
 
-      - name: Build everything once (default profile)
-        working-directory: src-tauri
-        run: $BUILD
-
-      - name: Root rebuild — 16 codegen units (default)
-        working-directory: src-tauri
-        shell: bash
-        run: |
-          touch src/lib.rs
-          /usr/bin/time -f "cgu16: wall %es user %Us sys %Ss maxrss %MKB" -a -o "$GITHUB_WORKSPACE/results.txt" $BUILD
-          tail -1 "$GITHUB_WORKSPACE/results.txt"
-
-      - name: Root rebuild — 256 codegen units
-        working-directory: src-tauri
-        shell: bash
-        run: |
-          touch src/lib.rs
-          /usr/bin/time -f "cgu256: wall %es user %Us sys %Ss maxrss %MKB" -a -o "$GITHUB_WORKSPACE/results.txt" $BUILD --config 'profile.release.package.codeg.codegen-units=256'
-          tail -1 "$GITHUB_WORKSPACE/results.txt"
-
-      - name: Rebuild with tauri debug assertions (tauri and its dependents)
+      - name: Build everything once, tauri and tauri-utils with debug assertions
         working-directory: src-tauri
         run: $BUILD $TAURI_DA
 
